@@ -9,34 +9,35 @@ RUNNING PROCESSES - things that will run every frame
 //Import Code From Other JS Modules
 //Sound functions and classes
 import {
-  wallSound,
-  paddleSound,
-  scoreSound,
-  ambientSound,
   adventureMusic,
+  ambientSound,
+  paddleSound,
+  playDeferredSounds,
+  scoreSound,
   villageMusic,
-  playDeferredSounds
+  wallSound
 } from "./pong-audio.js";
 //Defaults for game objects
-import { Game, Ball, Paddle } from "./pong-classes.js";
+import { Ball, Game, Paddle } from "./pong-classes.js";
 //Game Events
 import {
-  GameEvent,
-  gameEventArray,
-  ballHitWall,
   ballHitPaddle,
-  leftScoreHit,
-  rightScoreHit,
-  leftScoreHigher,
-  rightScoreHigher,
+  ballHitWall,
   computerPlayer,
+  gameEventArray,
+  leftScoreHigher,
+  leftScoreHit,
   mouseControl,
   muteControl,
-  volumeUpControl,
-  volumeDownControl
+  rightScoreHigher,
+  rightScoreHit,
+  volumeDownControl,
+  volumeUpControl
 } from "./pong-events.js";
 //Utility functions
-import { clamp, scalerange, randomAdjust, boolToOnOff } from "./pong-util.js";
+import { boolToOnOff, clamp, randomAdjust, scalerange } from "./pong-util.js";
+//Absurdist physics (gravity, inverted gravity, sinusoidal)
+import { ABSURD_PHYSICS, AbsurdityManager, BOUNCE_DAMPING, ROLL_SPEED } from "./pong-absurd.js";
 //import * as Tone from "../lib/Tone.js";
 
 //GAME OBJECTS///DON'T CHANGE THESE
@@ -59,6 +60,8 @@ paddleRight.htmlElement = document.getElementById("right-paddle");
 paddleArray.push(paddleRight);
 paddlesReset();
 //END OF GAME OBJECTS///
+
+var absurdManager = new AbsurdityManager(game, ball, paddleArray);
 
 //STARTUP EVENTS
 ambientSound.play();
@@ -126,9 +129,8 @@ muteControl.htmlElement.innerHTML = boolToOnOff(game.mute);
 var volumeDisplay = document.getElementById("volume-state");
 volumeDisplay.innerHTML = game.volume;
 var gameErrors = document.getElementById("errors"); //update error text
-var gameDebug = document.getElementById("debug"); //update debug text
 //EXAMPLE:
-//gameDebug.innerHTML = "XXXX";
+//gameErrors.innerHTML = "XXXX";
 
 //Score Display
 var leftScoreDisplay = document.getElementById("left-score");
@@ -167,6 +169,9 @@ function scoreDisplayUpdate() {
 }
 
 function updateBall() {
+  //Absurdist physics mode mods
+  absurdManager.applyPhysics(ball);
+
   //Calculate new Ball Position
   var newBallPos = {
     x: ball.position.x + ball.direction.x,
@@ -176,14 +181,17 @@ function updateBall() {
   //Wall Collisions
   //Right Wall
   if (newBallPos.x + ball.size.x > game.size.x - game.padding.x) {
-    ball.position.x = game.size.x - game.padding.x;
+    //Clamp the ball's left edge so it cannot sit behind the right paddle
+    newBallPos.x = game.size.x - game.padding.x - ball.size.x;
     ball.direction.x = -Math.abs(ball.direction.x + ball.acceleration);
     ball.direction.y += paddleRight.velocity.y * -1 * ball.inertialTransfer;
-    ball.direction.y += randomAdjust(1, false);
+    if (absurdManager.currentPhysicsMode !== ABSURD_PHYSICS.SINUSOIDAL) {
+      ball.direction.y += randomAdjust(1, false);
+    }
     //check for leftscore via paddleRight position
     if (
-      ball.position.y + paddleRight.size.y / 2 < paddleRight.position.y ||
-      ball.position.y > paddleRight.position.y + paddleRight.size.y
+      newBallPos.y + paddleRight.size.y / 2 < paddleRight.position.y ||
+      newBallPos.y > paddleRight.position.y + paddleRight.size.y
     ) {
       //only count the score if the other paddle has hit
       if (paddleLeft.hasHit) {
@@ -194,29 +202,54 @@ function updateBall() {
       } else {
         ballHitWall.turnOn();
       }
-      ball.position.x = game.size.x - game.padding.x;
+      ball.position.x = game.size.x - game.padding.x - ball.size.x;
       ball.direction.x = ball.initial.x * -1; //reset ball speed
       ball.direction.y = ball.initial.y;
     } else {
       ballHitPaddle.turnOn();
       paddleRight.hasHit = true;
+      absurdManager.rollPhysicsMode();
     }
   }
+  //Playfield bounds: wall padding along the top/bottom, and the ball's
+  //size subtracted on the right so the ball can never sit behind the paddle
+  var maxX = game.size.x - game.padding.x - ball.size.x;
+  var maxY = game.size.y - game.padding.y - ball.size.y;
+  //Gravity modes: only the wall gravity pulls toward can bounce; the
+  //opposite wall just stops the ball so it does not phase through.
+  var mode = absurdManager.currentPhysicsMode;
+  var pullsDown = mode === ABSURD_PHYSICS.GRAVITY;
+  var pullsUp = mode === ABSURD_PHYSICS.INVERTED_GRAVITY;
+  //Normal mode bounces off both walls, like the original game.
+  var bouncesBottom = pullsDown || mode === ABSURD_PHYSICS.NORMAL;
+  var bouncesTop = pullsUp || mode === ABSURD_PHYSICS.NORMAL;
   //Bottom Wall
   if (newBallPos.y + ball.size.y > game.size.y - game.padding.y) {
-    ball.direction.y = -Math.abs(ball.direction.y);
+    newBallPos.y = maxY;
+    if (bouncesBottom) {
+      //Dampen the rebound so bounces settle, then roll horizontally
+      ball.direction.y = -Math.abs(ball.direction.y) * BOUNCE_DAMPING;
+      if (Math.abs(ball.direction.y) < ROLL_SPEED) {
+        ball.direction.y = 0; //horizontal-only roll along the floor
+      }
+    } else {
+      //No bounce against gravity/sinusoidal walls: come to rest here
+      ball.direction.y = 0;
+    }
     ballHitWall.turnOn();
   }
   //Left Wall
   if (newBallPos.x < game.padding.x) {
-    ball.position.x = game.padding.x;
+    newBallPos.x = game.padding.x;
     ball.direction.x = Math.abs(ball.direction.x - ball.acceleration);
     ball.direction.y += paddleLeft.velocity.y * -1 * ball.inertialTransfer;
-    ball.direction.y += randomAdjust(1, false);
+    if (absurdManager.currentPhysicsMode !== ABSURD_PHYSICS.SINUSOIDAL) {
+      ball.direction.y += randomAdjust(1, false);
+    }
     //check for rightScore via paddleLeft position
     if (
-      ball.position.y + paddleLeft.size.y / 2 < paddleLeft.position.y ||
-      ball.position.y > paddleLeft.position.y + paddleLeft.size.y
+      newBallPos.y + paddleLeft.size.y / 2 < paddleLeft.position.y ||
+      newBallPos.y > paddleLeft.position.y + paddleLeft.size.y
     ) {
       //only count the score if the other paddle has hit
       if (paddleRight.hasHit) {
@@ -227,18 +260,35 @@ function updateBall() {
       } else {
         ballHitWall.turnOn();
       }
-      ball.position.x = game.padding.x;
       ball.direction.x = ball.initial.x; //reset ball speed
       ball.direction.y = ball.initial.y;
     } else {
       ballHitPaddle.turnOn();
       paddleLeft.hasHit = true;
+      absurdManager.rollPhysicsMode();
     }
   }
   //Top Wall
   if (newBallPos.y < game.padding.y) {
-    ball.direction.y = Math.abs(ball.direction.y);
+    newBallPos.y = game.padding.y;
+    if (bouncesTop) {
+      //Dampen the rebound so bounces settle, then roll horizontally
+      ball.direction.y = Math.abs(ball.direction.y) * BOUNCE_DAMPING;
+      if (Math.abs(ball.direction.y) < ROLL_SPEED) {
+        ball.direction.y = 0; //horizontal-only roll along the ceiling
+      }
+    } else {
+      ball.direction.y = 0;
+    }
     ballHitWall.turnOn();
+  }
+  //Apply sinusoidal position override (after clamping so the wave is not cut short)
+  newBallPos.x = clamp(newBallPos.x, game.padding.x, maxX);
+  newBallPos.y = clamp(newBallPos.y, game.padding.y, maxY);
+  if (absurdManager.physicsOverride) {
+    newBallPos.x = clamp(absurdManager.physicsOverride.x, game.padding.x, maxX);
+    newBallPos.y = clamp(absurdManager.physicsOverride.y, game.padding.y, maxY);
+    absurdManager.physicsOverride = null;
   }
   //Move Ball
   ball.position.x = newBallPos.x;
@@ -263,11 +313,23 @@ function ballCheckMax() {
     -1 * ball.maximum.x,
     ball.maximum.x
   );
-  ball.direction.y = clamp(
-    ball.direction.y,
-    -1 * ball.maximum.y,
-    ball.maximum.y
-  );
+  //Allow Y velocity to grow under gravity/inverted gravity (no cap)
+  if (
+    absurdManager.currentPhysicsMode !== ABSURD_PHYSICS.GRAVITY &&
+    absurdManager.currentPhysicsMode !== ABSURD_PHYSICS.INVERTED_GRAVITY
+  ) {
+    ball.direction.y = clamp(
+      ball.direction.y,
+      -1 * ball.maximum.y,
+      ball.maximum.y
+    );
+  }
+  //Absurd: minimum speed floor so the ball never stalls horizontally
+  if (Math.abs(ball.direction.x) < 1.5) {
+    ball.direction.x = ball.direction.x >= 0 ? 1.5 : -1.5;
+  }
+  //No minimum y-speed floor: under gravity a settled ball must stay at
+  //vy === 0 so it keeps rolling horizontally instead of micro-bouncing.
 }
 
 //Move Paddles
@@ -377,7 +439,6 @@ function controlUpdate() {
   }
   if (keysCount === 0) {
     //zero all paddle movement if no keys are down
-
     scoreDisplayUpdate();
     computerPlayer.changedManual = false; //reset computer player state is changed
     mouseControl.changedManual = false; //reset mouse control state is changed
