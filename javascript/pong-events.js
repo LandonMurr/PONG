@@ -78,3 +78,7 @@ gameEventArray.push(volumeUpControl);
 export var volumeDownControl = new GameEvent();
 volumeDownControl.persistent = false;
 gameEventArray.push(volumeDownControl);
+
+export var debugMode = new GameEvent();
+debugMode.persistent = true;
+gameEventArray.push(debugMode);

@@ -11,11 +11,10 @@ RUNNING PROCESSES - things that will run every frame
 import {
   adventureMusic,
   ambientSound,
-  paddleSound,
+  collisionSound,
   playDeferredSounds,
   scoreSound,
-  villageMusic,
-  wallSound
+  villageMusic
 } from "./pong-audio.js";
 //Defaults for game objects
 import { Ball, Game, Paddle } from "./pong-classes.js";
@@ -24,6 +23,7 @@ import {
   ballHitPaddle,
   ballHitWall,
   computerPlayer,
+  debugMode,
   gameEventArray,
   leftScoreHigher,
   leftScoreHit,
@@ -87,10 +87,10 @@ function gameProcess() {
   //EVENTS
   // this is a non-persistant event so it only needs to be checked
   if (ballHitWall.state === true) {
-    wallSound.play();
+    collisionSound.playWall();
   }
   if (ballHitPaddle.state) {
-    paddleSound.play();
+    collisionSound.playPaddle();
   }
   if (leftScoreHit.state) {
     scoreSound.play();
@@ -129,6 +129,7 @@ muteControl.htmlElement.innerHTML = boolToOnOff(game.mute);
 var volumeDisplay = document.getElementById("volume-state");
 volumeDisplay.innerHTML = game.volume;
 var gameErrors = document.getElementById("errors"); //update error text
+updateDebugWindow();
 //EXAMPLE:
 //gameErrors.innerHTML = "XXXX";
 
@@ -168,6 +169,24 @@ function scoreDisplayUpdate() {
   rightScoreDisplay.innerHTML = rightScore;
 }
 
+function updateDebugWindow() {
+  if (debugMode.state) {
+    gameErrors.innerHTML =
+      "Mode: Debug<br/>" +
+      "Controls:<br/>" +
+      "Force gravity mode (G key)<br/>" +
+      "Force inverted gravity mode (I key)<br/>" +
+      "Force normal ball mode (N key)<br/>" +
+      "Force sine wave ball mode (J key)<br/>" +
+      "Toggle debug mode (D key)";
+  } else {
+    gameErrors.innerHTML =
+      "Mode: Regular<br/>" +
+      "Controls:<br/>" +
+      "Toggle debug mode (D key)";
+  }
+}
+
 function updateBall() {
   //Absurdist physics mode mods
   absurdManager.applyPhysics(ball);
@@ -193,22 +212,19 @@ function updateBall() {
       newBallPos.y + paddleRight.size.y / 2 < paddleRight.position.y ||
       newBallPos.y > paddleRight.position.y + paddleRight.size.y
     ) {
-      //only count the score if the other paddle has hit
-      if (paddleLeft.hasHit) {
-        leftScore += 1;
-        scoreDisplayUpdate();
-        leftScoreHit.turnOn();
-        paddleLeft.hasHit = false;
-      } else {
-        ballHitWall.turnOn();
-      }
-      ball.position.x = game.size.x - game.padding.x - ball.size.x;
-      ball.direction.x = ball.initial.x * -1; //reset ball speed
+      leftScore += 1;
+      scoreDisplayUpdate();
+      leftScoreHit.turnOn();
+      paddleLeft.hasHit = false;
+      ballReset();
+      ball.direction.x = -Math.abs(ball.initial.x); // head left, toward left player (scorer)
       ball.direction.y = ball.initial.y;
     } else {
       ballHitPaddle.turnOn();
       paddleRight.hasHit = true;
-      absurdManager.rollPhysicsMode();
+      if (!debugMode.state) {
+        absurdManager.rollPhysicsMode();
+      }
     }
   }
   //Playfield bounds: wall padding along the top/bottom, and the ball's
@@ -229,7 +245,8 @@ function updateBall() {
     if (bouncesBottom) {
       //Dampen the rebound so bounces settle, then roll horizontally
       ball.direction.y = -Math.abs(ball.direction.y) * BOUNCE_DAMPING;
-      if (Math.abs(ball.direction.y) < ROLL_SPEED) {
+      if ((mode === ABSURD_PHYSICS.GRAVITY || mode === ABSURD_PHYSICS.INVERTED_GRAVITY) &&
+        Math.abs(ball.direction.y) < ROLL_SPEED) {
         ball.direction.y = 0; //horizontal-only roll along the floor
       }
     } else {
@@ -251,21 +268,19 @@ function updateBall() {
       newBallPos.y + paddleLeft.size.y / 2 < paddleLeft.position.y ||
       newBallPos.y > paddleLeft.position.y + paddleLeft.size.y
     ) {
-      //only count the score if the other paddle has hit
-      if (paddleRight.hasHit) {
-        rightScore += 1;
-        scoreDisplayUpdate();
-        rightScoreHit.turnOn();
-        paddleRight.hasHit = false;
-      } else {
-        ballHitWall.turnOn();
-      }
-      ball.direction.x = ball.initial.x; //reset ball speed
+      rightScore += 1;
+      scoreDisplayUpdate();
+      rightScoreHit.turnOn();
+      paddleRight.hasHit = false;
+      ballReset();
+      ball.direction.x = Math.abs(ball.initial.x); // head right, toward right player (scorer)
       ball.direction.y = ball.initial.y;
     } else {
       ballHitPaddle.turnOn();
       paddleLeft.hasHit = true;
-      absurdManager.rollPhysicsMode();
+      if (!debugMode.state) {
+        absurdManager.rollPhysicsMode();
+      }
     }
   }
   //Top Wall
@@ -274,7 +289,8 @@ function updateBall() {
     if (bouncesTop) {
       //Dampen the rebound so bounces settle, then roll horizontally
       ball.direction.y = Math.abs(ball.direction.y) * BOUNCE_DAMPING;
-      if (Math.abs(ball.direction.y) < ROLL_SPEED) {
+      if ((mode === ABSURD_PHYSICS.GRAVITY || mode === ABSURD_PHYSICS.INVERTED_GRAVITY) &&
+        Math.abs(ball.direction.y) < ROLL_SPEED) {
         ball.direction.y = 0; //horizontal-only roll along the ceiling
       }
     } else {
@@ -413,9 +429,32 @@ function controlUpdate() {
       muteControl.changedManual = true; //mute state is changed
       muteControl.htmlElement.innerHTML = boolToOnOff(game.mute);
     }
+    //Toggle Debug Mode
+    //D
+    if (value === 68 && debugMode.changedManual === false) {
+      debugMode.state = !debugMode.state; //toggle debug mode
+      debugMode.changedManual = true; //debug state is changed
+      updateDebugWindow();
+    }
+    //Force physics modes (debug mode only)
+    if (debugMode.state) {
+      if (value === 71) {
+        //G
+        absurdManager.setPhysicsMode(ABSURD_PHYSICS.GRAVITY);
+      } else if (value === 73) {
+        //I
+        absurdManager.setPhysicsMode(ABSURD_PHYSICS.INVERTED_GRAVITY);
+      } else if (value === 78) {
+        //N
+        absurdManager.setPhysicsMode(ABSURD_PHYSICS.NORMAL);
+      } else if (value === 74) {
+        //J
+        absurdManager.setPhysicsMode(ABSURD_PHYSICS.SINUSOIDAL);
+      }
+    }
     //Volume Up
     //N
-    if (value === 78 && volumeUpControl.changedManual === false) {
+    if (value === 78 && !debugMode.state && volumeUpControl.changedManual === false) {
       volumeUpControl.changedManual = true; //volumeup state is changed
       setVolume(game.volume + 1);
       volumeDisplay.innerHTML = game.volume;
@@ -445,6 +484,7 @@ function controlUpdate() {
     muteControl.changedManual = false; //reset mute control state is changed
     volumeUpControl.changedManual = false; //reset volume-up control state is changed
     volumeDownControl.changedManual = false; //reset volume-down control state is changed
+    debugMode.changedManual = false; //reset debug mode state is changed
     Tone.Master.mute = game.mute; //set tone.js mute
     if (!game.mute) setVolume(game.volume);
     resetScoreAndBall = false; //reset score and ball detect

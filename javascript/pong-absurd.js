@@ -39,9 +39,19 @@ export class AbsurdityManager {
   }
 
   rollPhysicsMode() {
-    // Cycle through the three special modes on each paddle contact.
-    this.currentPhysicsMode = SPECIAL_PHYSICS[this.physicsModeIndex];
-    this.physicsModeIndex = (this.physicsModeIndex + 1) % SPECIAL_PHYSICS.length;
+    // 75% chance NORMAL, 25% chance a random special mode on each paddle hit.
+    if (Math.random() < 0.75) {
+      this.currentPhysicsMode = ABSURD_PHYSICS.NORMAL;
+    } else {
+      this.currentPhysicsMode =
+        SPECIAL_PHYSICS[Math.floor(Math.random() * SPECIAL_PHYSICS.length)];
+    }
+    this.resetPhysicsAccumulators();
+  }
+
+  // Force a specific physics mode (used by debug mode key bindings).
+  setPhysicsMode(mode) {
+    this.currentPhysicsMode = mode;
     this.resetPhysicsAccumulators();
   }
 
